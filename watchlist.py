@@ -1,22 +1,30 @@
-#Crypto & Crypto watchlist and fetching live price through API
-import json
 import requests
 from coin import Coin
+from database import (
+    delete_coin,
+    fetch_all_coins,
+    init_db,
+    insert_coin,
+    update_alert_price,
+)
+
 
 class CryptoWatchlist:
-    def __init__(self, filename="watchlist.json"):
-        self.filename = filename
+    def __init__(self):
+        init_db()
         self.coins = []
         self.load_watchlist()
 
     def _find_coin(self, symbol):
+        clean_symbol = symbol.strip().upper()
         for crypto in self.coins:
-            if crypto.symbol.strip().upper() == symbol.strip().upper():
+            if crypto.symbol.strip().upper() == clean_symbol:
                 return crypto
         return None
-    
+
     def fetch_market_price(self, symbol):
-        url = f"https://api.binance.com/api/v3/ticker/24hr?symbol={symbol.upper()}"
+        clean_symbol = symbol.strip().upper()
+        url = f"https://api.binance.com/api/v3/ticker/24hr?symbol={clean_symbol}"
         try:
             response = requests.get(url, timeout=5)
             if response.status_code == 200:
@@ -25,54 +33,57 @@ class CryptoWatchlist:
                 change_24h = float(data["priceChangePercent"])
                 return live_price, change_24h
             else:
-                print(f"Symbol :{symbol.upper()} not found on Binance.")
+                print(f"Symbol : {clean_symbol} not found on Binance.")
                 return None, None
         except requests.exceptions.RequestException:
             print("Network error: Could not connect to Binance API.")
             return None, None
-    
+
     def add_coin(self, symbol, alert_price):
-        # if self._find_coin(symbol) is not None:
-        #     print(f"This Coin : {symbol} Already exist in CryptoWatchlist.")
-        #     return
-        # live_price = self.fetch_live_price(symbol)
-        # return live_price
-        # if live_price is None:
-        #     new_obj = Coin(symbol, alert_price)
-        #     self.coins.append(new_obj)
-        #     self.fetch_live_price(symbol)
-        #     print(f"Symbol : {symbol} Alert price : {alert_price} added to your watchlist.")
-        #     self.save_watchlist()
-        # Step 1: Stop if the coin is already in your watchlist
-        if self._find_coin(symbol) is not None:
-            print(f"This Coin : {symbol} already exists in CryptoWatchlist.")
+        clean_symbol = symbol.strip().upper()
+        if self._find_coin(clean_symbol) is not None:
+            print(f"This Coin : {clean_symbol} already exists in CryptoWatchlist.")
             return
 
-        # Step 2: Check Binance — stop if the symbol is invalid (None)
-        live_price, change_24h = self.fetch_market_price(symbol)
+        live_price, change_24h = self.fetch_market_price(clean_symbol)
         if live_price is None:
             return
 
-        # Step 3: Coin is valid and new — now add and save it
-        new_obj = Coin(symbol, alert_price)
-        self.coins.append(new_obj)
-        print(f"Symbol : {symbol.upper()} | Live Price : {live_price}(24H Change : {change_24h})%| Alert Price : {alert_price} added to your watchlist.")
-        self.save_watchlist()
-    
-    def remove_coin(self, symbol):
-        crypto = self._find_coin(symbol)
-        if crypto is not None:
-            self.coins.remove(crypto)
-            self.save_watchlist()
-            print(f"Crypto Symbol : {symbol} removed from watch list.")
+        if insert_coin(clean_symbol, alert_price):
+            new_obj = Coin(clean_symbol, alert_price)
+            self.coins.append(new_obj)
+            print(
+                f"Symbol : {clean_symbol} | Live Price : {live_price} ({change_24h:+.2f}%) | "
+                f"Alert Price : {alert_price} added to your watchlist."
+            )
         else:
-            print(f"This crypto symbol {symbol} is not found in your watchlist")
+            print(f"This Coin : {clean_symbol} already exists in CryptoWatchlist.")
+
+    def update_alert(self, symbol, new_alert_price):
+        clean_symbol = symbol.strip().upper()
+        crypto = self._find_coin(clean_symbol)
+        if crypto is None:
+            print(f"Symbol : {clean_symbol} not found in your watchlist.")
             return
-    
+
+        if update_alert_price(clean_symbol, new_alert_price):
+            crypto.alert_price = float(new_alert_price)
+            print(f"Updated alert price for {clean_symbol} to {crypto.alert_price}.")
+        else:
+            print(f"Could not update alert price for {clean_symbol}.")
+
+    def remove_coin(self, symbol):
+        clean_symbol = symbol.strip().upper()
+        crypto = self._find_coin(clean_symbol)
+        if crypto is None:
+            print(f"Symbol : {clean_symbol} not found in your watchlist.")
+            return
+
+        delete_coin(clean_symbol)
+        self.coins.remove(crypto)
+        print(f"Symbol : {clean_symbol} removed from your watchlist.")
+
     def show_watchlist_live(self):
-        # for crypto in self.coins:
-        #     self.fetch_live_price(crypto)
-        #     crypto.details()
         if not self.coins:
             print("Your watchlist is empty.")
             return
@@ -80,19 +91,8 @@ class CryptoWatchlist:
             live_price, change_24h = self.fetch_market_price(crypto.symbol)
             crypto.details(live_price, change_24h)
 
-    def save_watchlist(self):
-        data = [c.to_dict() for c in self.coins]
-        with open(self.filename, "w") as file:
-            json.dump(data, file, indent=4)
-
     def load_watchlist(self):
-        try:
-            with open(self.filename, "r") as file:
-                data = json.load(file)
-                for item in data:
-                    self.coins.append(Coin(item["coin name"], item["alert price"]))
-        except (FileNotFoundError, json.JSONDecodeError):
-            self.coins = []
-
-
-
+        self.coins = []
+        rows = fetch_all_coins()
+        for symbol, alert_price in rows:
+            self.coins.append(Coin(symbol, alert_price))
